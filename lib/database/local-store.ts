@@ -1,4 +1,7 @@
-import type { LearnerProfile, LearnerStore, NewSubmission, ProgressRow, StudySession, Submission } from "./types";
+import type { ErrorMastery, ErrorRecord, LearnerProfile, LearnerStore, NewSubmission, ProgressRow, StudySession, Submission, VocabEntry, VocabMastery } from "./types";
+import type { Feedback } from "@/lib/ai/feedback-schema";
+import type { Skill } from "@/lib/curriculum/types";
+import { mergeErrors } from "./error-merge";
 import { getAudio, putAudio } from "./audio-db";
 
 const KEY = "elh:v1";
@@ -8,6 +11,8 @@ interface LocalData {
   progress: ProgressRow[];
   sessions: StudySession[];
   submissions?: Submission[];
+  errors?: ErrorRecord[];
+  vocab?: VocabEntry[];
 }
 
 /** Trial mode: everything is stored in this browser's localStorage only. */
@@ -99,5 +104,50 @@ export class LocalStore implements LearnerStore {
   async audioUrl(audioPath: string) {
     const blob = await getAudio(audioPath);
     return blob ? URL.createObjectURL(blob) : null;
+  }
+
+  async saveFeedback(submissionId: string, feedback: Feedback) {
+    const d = this.read();
+    d.submissions = (d.submissions ?? []).map((s) => (s.id === submissionId ? { ...s, feedback } : s));
+    this.write(d);
+  }
+
+  async recordErrors(day: number, skill: Skill, feedback: Feedback) {
+    const d = this.read();
+    const existing = d.errors ?? [];
+    const { updated, created } = mergeErrors(existing, feedback, day, skill, new Date().toISOString(), () => crypto.randomUUID());
+    const upd = new Map(updated.map((u) => [u.id, u]));
+    d.errors = existing.map((e) => upd.get(e.id) ?? e).concat(created);
+    this.write(d);
+  }
+
+  async listErrors() {
+    return this.read().errors ?? [];
+  }
+
+  async setErrorMastery(id: string, mastery: ErrorMastery) {
+    const d = this.read();
+    d.errors = (d.errors ?? []).map((e) => (e.id === id ? { ...e, mastery } : e));
+    this.write(d);
+  }
+
+  async listVocab() {
+    return this.read().vocab ?? [];
+  }
+
+  async saveVocab(v: Omit<VocabEntry, "id" | "learnedAt" | "mastery">) {
+    const d = this.read();
+    const list = d.vocab ?? [];
+    const found = list.find((x) => x.word.toLowerCase() === v.word.toLowerCase());
+    const entry: VocabEntry = found ? { ...found, ...v } : { ...v, id: crypto.randomUUID(), learnedAt: new Date().toISOString().slice(0, 10), mastery: "new" };
+    d.vocab = found ? list.map((x) => (x.id === found.id ? entry : x)) : list.concat(entry);
+    this.write(d);
+    return entry;
+  }
+
+  async setVocabMastery(id: string, mastery: VocabMastery) {
+    const d = this.read();
+    d.vocab = (d.vocab ?? []).map((x) => (x.id === id ? { ...x, mastery } : x));
+    this.write(d);
   }
 }

@@ -29,6 +29,8 @@ interface LearnerData {
   saveSubmission: (s: NewSubmission) => Promise<Submission>;
   listSubmissions: (day: number) => Promise<Submission[]>;
   audioUrl: (path: string) => Promise<string | null>;
+  /** The active store (null while loading or signed out) for less common operations. */
+  store: LearnerStore | null;
 }
 
 const Ctx = createContext<LearnerData | null>(null);
@@ -164,6 +166,7 @@ export function LearnerDataProvider({ children }: { children: React.ReactNode })
       saveSubmission,
       listSubmissions,
       audioUrl,
+      store,
     }),
     [saveSubmission, listSubmissions, audioUrl, loading, nowMs, error, store, email, profile, progress, sessions, today, currentDay, saveProfile, setItem, logStudyTime, signOut],
   );

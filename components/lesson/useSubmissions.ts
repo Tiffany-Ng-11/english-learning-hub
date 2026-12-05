@@ -37,5 +37,7 @@ export function useSubmissions(day: number, skill: Skill) {
     [saveSubmission, day, skill],
   );
 
-  return { items, add, error, ready: !loading };
+  const patch = useCallback((id: string, p: Partial<Submission>) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x))), []);
+
+  return { items, add, patch, error, ready: !loading };
 }

@@ -5,6 +5,8 @@ import { countWords, lengthStatus } from "@/lib/validation/text";
 import { useLearnerData } from "../LearnerDataProvider";
 import { ClientOnly } from "../ui/ClientOnly";
 import { useSubmissions } from "./useSubmissions";
+import { FeedbackPanel } from "../ai/FeedbackPanel";
+import { GetFeedbackButton } from "../ai/GetFeedbackButton";
 
 interface Props {
   day: number;
@@ -24,7 +26,8 @@ export function WritingEditor(props: Props) {
 
 function Editor({ day, minWords, maxWords }: Props) {
   const { setItem } = useLearnerData();
-  const { items, add, error, ready } = useSubmissions(day, "writing");
+  const { items, add, patch, error, ready } = useSubmissions(day, "writing");
+  const textareaId = `writing-${day}`;
   const [text, setText] = useState(() => localStorage.getItem(draftKey(day)) ?? "");
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
@@ -71,6 +74,7 @@ function Editor({ day, minWords, maxWords }: Props) {
         spellCheck={false}
         placeholder="Write your answer here…"
         aria-label="Writing draft"
+        id={textareaId}
         className="w-full rounded-xl border border-slate-300 p-3 text-[15px] leading-relaxed focus:border-emerald-500 focus:outline-none"
       />
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -91,7 +95,7 @@ function Editor({ day, minWords, maxWords }: Props) {
         {justSaved && <span className="text-sm text-emerald-700">Đã lưu bài nộp ✓</span>}
       </div>
       {error && <p className="text-sm text-rose-600">Không lưu được: {error}</p>}
-      <p className="text-xs text-slate-500">Chấm bài bằng AI (sửa lỗi, giải thích, bản viết lại) sẽ có ở Phase 4. Bản gốc của bạn luôn được giữ nguyên.</p>
+      <p className="text-xs text-slate-500">Sau khi nộp, bạn có thể nhờ AI nhận xét. Bản gốc của bạn luôn được giữ nguyên.</p>
 
       {items.length > 0 && (
         <div>
@@ -100,16 +104,30 @@ function Editor({ day, minWords, maxWords }: Props) {
             {items
               .slice()
               .reverse()
-              .map((s) => (
+              .map((s, i) => (
                 <li key={s.id}>
-                  <details className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-sm">
+                  <details open={i === 0} className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-sm">
                     <summary className="cursor-pointer text-slate-700">
-                      {new Date(s.createdAt).toLocaleString("vi-VN")} · {countWords(s.originalContent ?? "")} từ
+                      {new Date(s.createdAt).toLocaleString("vi-VN")} · {countWords(s.originalContent ?? "")} từ{s.feedback ? " · đã có nhận xét" : ""}
                     </summary>
                     <p className="mt-2 whitespace-pre-wrap">{s.originalContent}</p>
-                    <button onClick={() => setText(s.originalContent ?? "")} className="mt-2 text-xs font-medium text-sky-700 underline">
-                      Sửa lại từ bài này
-                    </button>
+                    <div className="mt-2 space-y-2">
+                      {s.feedback ? (
+                        <FeedbackPanel
+                          feedback={s.feedback}
+                          onRewrite={() => {
+                            setText(s.originalContent ?? "");
+                            document.getElementById(textareaId)?.focus();
+                          }}
+                        />
+                      ) : (
+                        <GetFeedbackButton
+                          submissionId={s.id}
+                          request={{ skill: "writing", day, text: s.originalContent ?? "", minWords, maxWords }}
+                          onDone={(fb) => patch(s.id, { feedback: fb })}
+                        />
+                      )}
+                    </div>
                   </details>
                 </li>
               ))}

@@ -7,6 +7,8 @@ import { useLearnerData } from "./LearnerDataProvider";
 const NAV = [
   { href: "/", label: "Hôm nay" },
   { href: "/roadmap", label: "Lộ trình" },
+  { href: "/vocabulary", label: "Từ vựng" },
+  { href: "/errors", label: "Lỗi của tôi" },
   { href: "/resources", label: "Tài liệu" },
   { href: "/settings", label: "Hồ sơ" },
 ];

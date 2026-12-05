@@ -6,6 +6,10 @@ import { countWords, wordsPerMinute } from "@/lib/validation/text";
 import { useLearnerData } from "../LearnerDataProvider";
 import { ClientOnly } from "../ui/ClientOnly";
 import { useSubmissions } from "../lesson/useSubmissions";
+import type { Submission } from "@/lib/database/types";
+import type { Feedback } from "@/lib/ai/feedback-schema";
+import { FeedbackPanel } from "../ai/FeedbackPanel";
+import { GetFeedbackButton } from "../ai/GetFeedbackButton";
 import { getSpeechRecognition, pickAudioMimeType, type SpeechRecognitionLike } from "./speech-recognition";
 
 interface Props {
@@ -28,7 +32,7 @@ export function SpeakingRecorder(props: Props) {
 
 function Recorder({ day, prepSeconds, targetSeconds }: Props) {
   const { setItem, audioUrl } = useLearnerData();
-  const { items, add, error: saveError, ready } = useSubmissions(day, "speaking");
+  const { items, add, patch, error: saveError, ready } = useSubmissions(day, "speaking");
   const [phase, setPhase] = useState<Phase>("idle");
   const [count, setCount] = useState(0); // prep countdown or recording seconds
   const [blob, setBlob] = useState<Blob | null>(null);
@@ -271,7 +275,7 @@ function Recorder({ day, prepSeconds, targetSeconds }: Props) {
               .slice()
               .reverse()
               .map((s) => (
-                <SavedRecording key={s.id} createdAt={s.createdAt} transcript={s.transcript} audioPath={s.audioPath} getUrl={audioUrl} />
+                <SavedRecording key={s.id} day={day} sub={s} getUrl={audioUrl} onFeedback={(fb) => patch(s.id, { feedback: fb })} />
               ))}
           </ul>
         </div>
@@ -280,7 +284,12 @@ function Recorder({ day, prepSeconds, targetSeconds }: Props) {
   );
 }
 
-function SavedRecording({ createdAt, transcript, audioPath, getUrl }: { createdAt: string; transcript: string | null; audioPath: string | null; getUrl: (p: string) => Promise<string | null> }) {
+function SavedRecording({ day, sub, getUrl, onFeedback }: { day: number; sub: Submission; getUrl: (p: string) => Promise<string | null>; onFeedback: (f: Feedback) => void }) {
+  const { createdAt, transcript, audioPath } = sub;
+  let durationSeconds: number | undefined;
+  try {
+    durationSeconds = JSON.parse(sub.originalContent ?? "{}").durationSeconds;
+  } catch {}
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -309,6 +318,15 @@ function SavedRecording({ createdAt, transcript, audioPath, getUrl }: { createdA
       </div>
       {src && <audio controls autoPlay src={src} className="mt-1 w-full" />}
       {transcript && <p className="mt-1 text-slate-700">“{transcript}”</p>}
+      <div className="mt-2">
+        {sub.feedback ? (
+          <FeedbackPanel feedback={sub.feedback} />
+        ) : transcript ? (
+          <GetFeedbackButton submissionId={sub.id} request={{ skill: "speaking", day, transcript, durationSeconds }} onDone={onFeedback} />
+        ) : (
+          <p className="text-xs text-slate-500">Cần transcript để AI nhận xét bài nói.</p>
+        )}
+      </div>
     </li>
   );
 }

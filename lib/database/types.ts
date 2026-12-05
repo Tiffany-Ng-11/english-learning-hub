@@ -1,4 +1,5 @@
 import type { ChecklistItem, Skill } from "@/lib/curriculum/types";
+import type { ErrorCategory, Feedback } from "@/lib/ai/feedback-schema";
 
 export const CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"] as const;
 export type CefrLevel = (typeof CEFR_LEVELS)[number];
@@ -42,6 +43,40 @@ export interface Submission {
   /** 0–100 (listening/reading quiz score) */
   score: number | null;
   createdAt: string;
+  feedback?: Feedback | null;
+}
+
+export type ErrorMastery = "open" | "improving" | "mastered";
+
+export interface ErrorRecord {
+  id: string;
+  skill: Skill;
+  category: ErrorCategory;
+  original: string;
+  corrected: string;
+  explanation: string;
+  occurrences: number;
+  relatedExercise: string | null;
+  mastery: ErrorMastery;
+  day: number | null;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export type VocabMastery = "new" | "learning" | "familiar" | "mastered";
+
+export interface VocabEntry {
+  id: string;
+  word: string;
+  meaningVi: string;
+  definition: string;
+  partOfSpeech: string;
+  example: string;
+  collocations: string[];
+  topic: string;
+  day: number | null;
+  learnedAt: string;
+  mastery: VocabMastery;
 }
 
 export interface NewSubmission {
@@ -65,4 +100,13 @@ export interface LearnerStore {
   listSubmissions(day: number): Promise<Submission[]>;
   /** A playable URL for a stored recording (caller revokes object URLs when done). */
   audioUrl(audioPath: string): Promise<string | null>;
+  saveFeedback(submissionId: string, feedback: Feedback): Promise<void>;
+  /** Adds AI-found errors; an identical mistake already on record increases its occurrence count. */
+  recordErrors(day: number, skill: Skill, feedback: Feedback): Promise<void>;
+  listErrors(): Promise<ErrorRecord[]>;
+  setErrorMastery(id: string, mastery: ErrorMastery): Promise<void>;
+  listVocab(): Promise<VocabEntry[]>;
+  /** Insert or update by word (case-insensitive). */
+  saveVocab(v: Omit<VocabEntry, "id" | "learnedAt" | "mastery">): Promise<VocabEntry>;
+  setVocabMastery(id: string, mastery: VocabMastery): Promise<void>;
 }

@@ -1,5 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { CefrLevel, LearnerProfile, LearnerStore, NewSubmission, ProgressRow, StudySession, Submission } from "./types";
+import type { CefrLevel, ErrorMastery, ErrorRecord, LearnerProfile, LearnerStore, NewSubmission, ProgressRow, StudySession, Submission, VocabEntry, VocabMastery } from "./types";
+import { feedbackSchema, type Feedback } from "@/lib/ai/feedback-schema";
+import type { Skill } from "@/lib/curriculum/types";
+import { mergeErrors } from "./error-merge";
 
 export const RECORDINGS_BUCKET = "recordings";
 
@@ -141,7 +144,7 @@ export class SupabaseStore implements LearnerStore {
   async listSubmissions(day: number): Promise<Submission[]> {
     const { data, error } = await this.sb
       .from("submissions")
-      .select("id, lesson_id, skill, original_content, transcript, audio_path, score, created_at")
+      .select("id, lesson_id, skill, original_content, transcript, audio_path, score, created_at, feedback")
       .eq("user_id", this.userId)
       .eq("lesson_id", day)
       .order("created_at", { ascending: true });
@@ -155,6 +158,7 @@ export class SupabaseStore implements LearnerStore {
       audioPath: r.audio_path,
       score: r.score === null ? null : Number(r.score),
       createdAt: r.created_at,
+      feedback: r.feedback ? (feedbackSchema.safeParse(r.feedback).data ?? null) : null,
     }));
   }
 
@@ -162,5 +166,116 @@ export class SupabaseStore implements LearnerStore {
     const { data, error } = await this.sb.storage.from(RECORDINGS_BUCKET).createSignedUrl(audioPath, 3600);
     if (error) throw error;
     return data.signedUrl;
+  }
+
+  async saveFeedback(submissionId: string, feedback: Feedback) {
+    const valid = feedbackSchema.parse(feedback); // never store unvalidated AI output
+    const { error } = await this.sb
+      .from("submissions")
+      .update({ feedback: valid, corrected_content: valid.corrected_version || null })
+      .eq("id", submissionId)
+      .eq("user_id", this.userId);
+    if (error) throw error;
+  }
+
+  async recordErrors(day: number, skill: Skill, feedback: Feedback) {
+    const existing = await this.listErrors();
+    const { updated, created } = mergeErrors(existing, feedbackSchema.parse(feedback), day, skill, new Date().toISOString(), () => crypto.randomUUID());
+    for (const u of updated) {
+      const { error } = await this.sb
+        .from("error_records")
+        .update({ occurrence_count: u.occurrences, last_seen_at: u.lastSeenAt, mastery_status: u.mastery, related_exercise: u.relatedExercise })
+        .eq("id", u.id);
+      if (error) throw error;
+    }
+    if (created.length) {
+      const { error } = await this.sb.from("error_records").insert(
+        created.map((c) => ({
+          id: c.id,
+          user_id: this.userId,
+          skill: c.skill,
+          error_category: c.category,
+          original_text: c.original,
+          corrected_text: c.corrected,
+          explanation: c.explanation,
+          occurrence_count: 1,
+          related_exercise: c.relatedExercise,
+          lesson_id: c.day,
+          created_at: c.createdAt,
+          last_seen_at: c.lastSeenAt,
+        })),
+      );
+      if (error) throw error;
+    }
+  }
+
+  async listErrors(): Promise<ErrorRecord[]> {
+    const { data, error } = await this.sb.from("error_records").select("*").eq("user_id", this.userId).order("created_at");
+    if (error) throw error;
+    return (data ?? []).map((r) => ({
+      id: r.id,
+      skill: r.skill,
+      category: r.error_category,
+      original: r.original_text,
+      corrected: r.corrected_text,
+      explanation: r.explanation ?? "",
+      occurrences: r.occurrence_count,
+      relatedExercise: r.related_exercise,
+      mastery: r.mastery_status,
+      day: r.lesson_id,
+      createdAt: r.created_at,
+      lastSeenAt: r.last_seen_at ?? r.created_at,
+    }));
+  }
+
+  async setErrorMastery(id: string, mastery: ErrorMastery) {
+    const { error } = await this.sb.from("error_records").update({ mastery_status: mastery }).eq("id", id).eq("user_id", this.userId);
+    if (error) throw error;
+  }
+
+  async listVocab(): Promise<VocabEntry[]> {
+    const { data, error } = await this.sb.from("vocabulary").select("*").eq("user_id", this.userId).order("learned_at");
+    if (error) throw error;
+    return (data ?? []).map((r) => ({
+      id: r.id,
+      word: r.word,
+      meaningVi: r.meaning ?? "",
+      definition: r.definition ?? "",
+      partOfSpeech: r.part_of_speech ?? "",
+      example: r.example ?? "",
+      collocations: r.collocations ?? [],
+      topic: r.topic ?? "",
+      day: r.lesson_id,
+      learnedAt: r.learned_at,
+      mastery: r.mastery_status,
+    }));
+  }
+
+  async saveVocab(v: Omit<VocabEntry, "id" | "learnedAt" | "mastery">): Promise<VocabEntry> {
+    const { data, error } = await this.sb
+      .from("vocabulary")
+      .upsert(
+        {
+          user_id: this.userId,
+          word: v.word,
+          meaning: v.meaningVi,
+          definition: v.definition,
+          part_of_speech: v.partOfSpeech,
+          example: v.example,
+          collocations: v.collocations,
+          topic: v.topic,
+          lesson_id: v.day,
+        },
+        { onConflict: "user_id,word" },
+      )
+      .select("id, learned_at, mastery_status")
+      .single();
+    if (error) throw error;
+    return { ...v, id: data.id, learnedAt: data.learned_at, mastery: data.mastery_status };
+  }
+
+  async setVocabMastery(id: string, mastery: VocabMastery) {
+    const { error } = await this.sb.from("vocabulary").update({ mastery_status: mastery }).eq("id", id).eq("user_id", this.userId);
+    if (error) throw error;
   }
 }

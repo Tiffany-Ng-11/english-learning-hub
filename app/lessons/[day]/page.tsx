@@ -9,6 +9,7 @@ import { QuestionList } from "@/components/lesson/QuestionList";
 import { ListeningPlayer } from "@/components/lesson/ListeningPlayer";
 import { ResourceLinks } from "@/components/lesson/ResourceLinks";
 import { WritingEditor } from "@/components/lesson/WritingEditor";
+import { SaveVocabButton } from "@/components/lesson/SaveVocabButton";
 import { SpeakingRecorder } from "@/components/recorder/SpeakingRecorder";
 import { WEEKDAY_PURPOSES } from "@/data/curriculum/weeks";
 
@@ -234,6 +235,9 @@ export default async function LessonPage(props: PageProps<"/lessons/[day]">) {
                     ))}
                   </tbody>
                 </table>
+                <div className="mt-3">
+                  <SaveVocabButton day={lesson.day} topic={lesson.title} items={d.vocabulary} />
+                </div>
               </div>
             )}
             <p className="text-sm">{lesson.reviewTask}</p>
