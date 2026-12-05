@@ -53,3 +53,24 @@ describe("mergeErrors", () => {
     expect(second.updated.find((u) => u.original === "She work")!.mastery).toBe("improving");
   });
 });
+
+import { buildManualPrompt, extractJsonFromReply } from "@/lib/ai/manual-prompt";
+
+describe("manual (no API key) flow", () => {
+  const ctx = { day: 1, topic: "Introducing yourself", objective: "Introduce yourself", task: "Write 80 words about yourself." };
+  it("builds a self-contained prompt with the learner text and JSON instructions", () => {
+    const p = buildManualPrompt(ctx, { skill: "writing", text: "I am work in a bank.", minWords: 70, maxWords: 100 });
+    expect(p).toContain("<learner_text>\nI am work in a bank.\n</learner_text>");
+    expect(p).toContain('"explanation_vi"');
+    expect(p).toContain("Target length: 70–100 words. The learner wrote 6 words.");
+    const s = buildManualPrompt(ctx, { skill: "speaking", transcript: "hello", durationSeconds: 30 });
+    expect(s).toContain("Do NOT comment on pronunciation");
+  });
+  it("extracts JSON from a pasted reply", () => {
+    const reply = `Great work!\n\n**Mistakes**\n- ...\n\n\`\`\`json\n${JSON.stringify(raw)}\n\`\`\`\nGood luck!`;
+    const f = finalizeFeedback(extractJsonFromReply(reply), text);
+    expect(f?.errors.map((e) => e.original)).toEqual(["I am work as", "She work"]);
+    expect(extractJsonFromReply(`Here it is:\n${JSON.stringify(raw)}`)).toEqual(raw);
+    expect(extractJsonFromReply("no json here")).toBeNull();
+  });
+});

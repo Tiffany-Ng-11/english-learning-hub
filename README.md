@@ -34,6 +34,8 @@ npm run dev                  # http://localhost:3000
    `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email` (the default `?code=` flow also works).
 
 ## AI tutor
+**No API key?** Every submission has a "Sao chép để hỏi Claude" button: it copies a ready prompt (lesson, task, learner text, A2 teaching rules, JSON output format) and opens claude.ai. Paste Claude's reply back into the app (optional) to save the feedback and mistakes; the JSON is validated the same way as API output.
+
 Set `ANTHROPIC_API_KEY` on the server (e.g. in `.env.local` or Vercel env vars). The key is only read in `lib/ai/` route code. With Supabase configured, only signed-in users can call `/api/ai-feedback`. In local trial mode, set `AI_ALLOW_ANONYMOUS=true` to try it. Requests use server-side refusal fallbacks (`fallbacks: "default"`). Prompts live in `prompts/`.
 
 ## Scripts

@@ -7,9 +7,12 @@ import { ClientOnly } from "../ui/ClientOnly";
 import { useSubmissions } from "./useSubmissions";
 import { FeedbackPanel } from "../ai/FeedbackPanel";
 import { GetFeedbackButton } from "../ai/GetFeedbackButton";
+import { ManualFeedback } from "../ai/ManualFeedback";
+import type { LessonContext } from "@/lib/ai/manual-prompt";
 
 interface Props {
   day: number;
+  ctx: LessonContext;
   minWords: number;
   maxWords?: number;
 }
@@ -24,7 +27,7 @@ export function WritingEditor(props: Props) {
   );
 }
 
-function Editor({ day, minWords, maxWords }: Props) {
+function Editor({ day, ctx, minWords, maxWords }: Props) {
   const { setItem } = useLearnerData();
   const { items, add, patch, error, ready } = useSubmissions(day, "writing");
   const textareaId = `writing-${day}`;
@@ -121,11 +124,19 @@ function Editor({ day, minWords, maxWords }: Props) {
                           }}
                         />
                       ) : (
-                        <GetFeedbackButton
-                          submissionId={s.id}
-                          request={{ skill: "writing", day, text: s.originalContent ?? "", minWords, maxWords }}
-                          onDone={(fb) => patch(s.id, { feedback: fb })}
-                        />
+                        <>
+                          <GetFeedbackButton
+                            submissionId={s.id}
+                            request={{ skill: "writing", day, text: s.originalContent ?? "", minWords, maxWords }}
+                            onDone={(fb) => patch(s.id, { feedback: fb })}
+                          />
+                          <ManualFeedback
+                            ctx={ctx}
+                            submissionId={s.id}
+                            input={{ skill: "writing", text: s.originalContent ?? "", minWords, maxWords }}
+                            onDone={(fb) => patch(s.id, { feedback: fb })}
+                          />
+                        </>
                       )}
                     </div>
                   </details>

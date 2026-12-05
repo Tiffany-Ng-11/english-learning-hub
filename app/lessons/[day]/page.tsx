@@ -156,7 +156,7 @@ export default async function LessonPage(props: PageProps<"/lessons/[day]">) {
                 )}
               </>
               )}
-              <SpeakingRecorder day={lesson.day} prepSeconds={d?.speaking.prepSeconds ?? 60} targetSeconds={d?.speaking.targetSeconds ?? 60} />
+              <SpeakingRecorder day={lesson.day} ctx={{ day: lesson.day, topic: lesson.title, objective: lesson.objective, task: d?.speaking.prompts.join(" ") ?? lesson.activities.speaking.task }} prepSeconds={d?.speaking.prepSeconds ?? 60} targetSeconds={d?.speaking.targetSeconds ?? 60} />
             </>,
           )}
 
@@ -184,7 +184,7 @@ export default async function LessonPage(props: PageProps<"/lessons/[day]">) {
                   </ul>
                 </>
               )}
-              <WritingEditor day={lesson.day} minWords={d?.writing.minWords ?? writingMinWords(lesson.activities.writing.task)} maxWords={d?.writing.maxWords} />
+              <WritingEditor day={lesson.day} ctx={{ day: lesson.day, topic: lesson.title, objective: lesson.objective, task: d?.writing.prompt ?? lesson.activities.writing.task }} minWords={d?.writing.minWords ?? writingMinWords(lesson.activities.writing.task)} maxWords={d?.writing.maxWords} />
             </>,
           )}
 

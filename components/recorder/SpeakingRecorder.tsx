@@ -10,10 +10,13 @@ import type { Submission } from "@/lib/database/types";
 import type { Feedback } from "@/lib/ai/feedback-schema";
 import { FeedbackPanel } from "../ai/FeedbackPanel";
 import { GetFeedbackButton } from "../ai/GetFeedbackButton";
+import { ManualFeedback } from "../ai/ManualFeedback";
+import type { LessonContext } from "@/lib/ai/manual-prompt";
 import { getSpeechRecognition, pickAudioMimeType, type SpeechRecognitionLike } from "./speech-recognition";
 
 interface Props {
   day: number;
+  ctx: LessonContext;
   prepSeconds: number;
   targetSeconds: number;
 }
@@ -30,7 +33,7 @@ export function SpeakingRecorder(props: Props) {
   );
 }
 
-function Recorder({ day, prepSeconds, targetSeconds }: Props) {
+function Recorder({ day, ctx, prepSeconds, targetSeconds }: Props) {
   const { setItem, audioUrl } = useLearnerData();
   const { items, add, patch, error: saveError, ready } = useSubmissions(day, "speaking");
   const [phase, setPhase] = useState<Phase>("idle");
@@ -275,7 +278,7 @@ function Recorder({ day, prepSeconds, targetSeconds }: Props) {
               .slice()
               .reverse()
               .map((s) => (
-                <SavedRecording key={s.id} day={day} sub={s} getUrl={audioUrl} onFeedback={(fb) => patch(s.id, { feedback: fb })} />
+                <SavedRecording key={s.id} day={day} ctx={ctx} sub={s} getUrl={audioUrl} onFeedback={(fb) => patch(s.id, { feedback: fb })} />
               ))}
           </ul>
         </div>
@@ -284,7 +287,7 @@ function Recorder({ day, prepSeconds, targetSeconds }: Props) {
   );
 }
 
-function SavedRecording({ day, sub, getUrl, onFeedback }: { day: number; sub: Submission; getUrl: (p: string) => Promise<string | null>; onFeedback: (f: Feedback) => void }) {
+function SavedRecording({ day, ctx, sub, getUrl, onFeedback }: { day: number; ctx: LessonContext; sub: Submission; getUrl: (p: string) => Promise<string | null>; onFeedback: (f: Feedback) => void }) {
   const { createdAt, transcript, audioPath } = sub;
   let durationSeconds: number | undefined;
   try {
@@ -322,9 +325,12 @@ function SavedRecording({ day, sub, getUrl, onFeedback }: { day: number; sub: Su
         {sub.feedback ? (
           <FeedbackPanel feedback={sub.feedback} />
         ) : transcript ? (
-          <GetFeedbackButton submissionId={sub.id} request={{ skill: "speaking", day, transcript, durationSeconds }} onDone={onFeedback} />
+          <div className="space-y-2">
+            <GetFeedbackButton submissionId={sub.id} request={{ skill: "speaking", day, transcript, durationSeconds }} onDone={onFeedback} />
+            <ManualFeedback ctx={ctx} submissionId={sub.id} input={{ skill: "speaking", transcript, durationSeconds }} onDone={onFeedback} />
+          </div>
         ) : (
-          <p className="text-xs text-slate-500">Cần transcript để AI nhận xét bài nói.</p>
+          <p className="text-xs text-slate-500">Cần transcript (tự động hoặc tự gõ) để AI nhận xét bài nói.</p>
         )}
       </div>
     </li>

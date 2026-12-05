@@ -14,7 +14,7 @@ export function GetFeedbackButton({ submissionId, request, onDone }: { submissio
   const [error, setError] = useState<string | null>(null);
 
   if (enabled === null) return null;
-  if (!enabled) return <p className="text-xs text-slate-500">Nhận xét bằng AI chưa bật (cần ANTHROPIC_API_KEY trên server).</p>;
+  if (!enabled) return null; // no API key on the server: the copy-to-Claude option is shown instead
 
   const run = async () => {
     if (!store) return;
