@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CefrLevel, ErrorMastery, ErrorRecord, LearnerProfile, LearnerStore, NewSubmission, ProgressRow, StudySession, Submission, VocabEntry, VocabMastery } from "./types";
-import { feedbackSchema, type Feedback } from "@/lib/ai/feedback-schema";
+import { tutorReviewSchema, type Mistake, type TutorReview } from "@/lib/tutor/review";
 import type { Skill } from "@/lib/curriculum/types";
 import { mergeErrors } from "./error-merge";
 
@@ -138,13 +138,14 @@ export class SupabaseStore implements LearnerStore {
       audioPath,
       score: n.score ?? null,
       createdAt: data.created_at,
+      status: "submitted",
     };
   }
 
   async listSubmissions(day: number): Promise<Submission[]> {
     const { data, error } = await this.sb
       .from("submissions")
-      .select("id, lesson_id, skill, original_content, transcript, audio_path, score, created_at, feedback")
+      .select("id, lesson_id, skill, original_content, transcript, audio_path, score, created_at, status, corrected_content, tutor_feedback, learning_notes, feedback, reviewed_at")
       .eq("user_id", this.userId)
       .eq("lesson_id", day)
       .order("created_at", { ascending: true });
@@ -158,7 +159,19 @@ export class SupabaseStore implements LearnerStore {
       audioPath: r.audio_path,
       score: r.score === null ? null : Number(r.score),
       createdAt: r.created_at,
-      feedback: r.feedback ? (feedbackSchema.safeParse(r.feedback).data ?? null) : null,
+      status: r.status === "reviewed" ? "reviewed" : "submitted",
+      reviewedAt: r.reviewed_at,
+      review:
+        r.status === "reviewed"
+          ? (tutorReviewSchema.safeParse({
+              source: "claude_chat_manual",
+              correctedVersion: r.corrected_content ?? "",
+              tutorFeedback: r.tutor_feedback ?? "",
+              learningNotes: r.learning_notes ?? "",
+              mistakes: r.feedback?.mistakes ?? [],
+              nextExercise: r.feedback?.nextExercise ?? "",
+            }).data ?? null)
+          : null,
     }));
   }
 
@@ -168,19 +181,40 @@ export class SupabaseStore implements LearnerStore {
     return data.signedUrl;
   }
 
-  async saveFeedback(submissionId: string, feedback: Feedback) {
-    const valid = feedbackSchema.parse(feedback); // never store unvalidated AI output
+  async setTranscript(submissionId: string, transcript: string) {
     const { error } = await this.sb
       .from("submissions")
-      .update({ feedback: valid, corrected_content: valid.corrected_version || null })
+      .update({ transcript })
       .eq("id", submissionId)
-      .eq("user_id", this.userId);
+      .eq("user_id", this.userId)
+      .neq("status", "reviewed");
     if (error) throw error;
   }
 
-  async recordErrors(day: number, skill: Skill, feedback: Feedback) {
+  async saveTutorReview(submissionId: string, review: TutorReview) {
+    const valid = tutorReviewSchema.parse(review);
+    const reviewedAt = new Date().toISOString();
+    // original_content / transcript / audio_path are not touched (a database trigger also blocks it).
+    const { error } = await this.sb
+      .from("submissions")
+      .update({
+        status: "reviewed",
+        corrected_content: valid.correctedVersion || null,
+        tutor_feedback: valid.tutorFeedback || null,
+        learning_notes: valid.learningNotes || null,
+        feedback: { source: valid.source, mistakes: valid.mistakes, nextExercise: valid.nextExercise },
+        feedback_source: valid.source,
+        reviewed_at: reviewedAt,
+      })
+      .eq("id", submissionId)
+      .eq("user_id", this.userId);
+    if (error) throw error;
+    return reviewedAt;
+  }
+
+  async recordErrors(day: number, skill: Skill, submissionId: string, mistakes: Mistake[], nextExercise: string) {
     const existing = await this.listErrors();
-    const { updated, created } = mergeErrors(existing, feedbackSchema.parse(feedback), day, skill, new Date().toISOString(), () => crypto.randomUUID());
+    const { updated, created } = mergeErrors(existing, mistakes, nextExercise, day, skill, submissionId, new Date().toISOString(), () => crypto.randomUUID());
     for (const u of updated) {
       const { error } = await this.sb
         .from("error_records")
@@ -201,6 +235,7 @@ export class SupabaseStore implements LearnerStore {
           occurrence_count: 1,
           related_exercise: c.relatedExercise,
           lesson_id: c.day,
+          submission_id: c.submissionId,
           created_at: c.createdAt,
           last_seen_at: c.lastSeenAt,
         })),
@@ -223,6 +258,7 @@ export class SupabaseStore implements LearnerStore {
       relatedExercise: r.related_exercise,
       mastery: r.mastery_status,
       day: r.lesson_id,
+      submissionId: r.submission_id ?? null,
       createdAt: r.created_at,
       lastSeenAt: r.last_seen_at ?? r.created_at,
     }));

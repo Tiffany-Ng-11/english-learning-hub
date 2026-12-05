@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useLearnerData } from "@/components/LearnerDataProvider";
 import { Badge, Card } from "@/components/ui/primitives";
-import { ERROR_CATEGORY_VI, type ErrorCategory } from "@/lib/ai/feedback-schema";
+import { ERROR_CATEGORY_VI, type ErrorCategory } from "@/lib/tutor/review";
 import type { ErrorMastery, ErrorRecord } from "@/lib/database/types";
 
 const MASTERY_VI: Record<ErrorMastery, string> = { open: "Cần sửa", improving: "Đang tiến bộ", mastered: "Đã nắm" };
@@ -39,12 +39,12 @@ export default function ErrorsPage() {
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Lỗi của tôi</h1>
-        <p className="mt-1 text-sm text-slate-600">Các lỗi AI tìm thấy trong bài viết và bài nói. Lỗi lặp lại được cộng dồn số lần, xếp theo nhóm gặp nhiều nhất.</p>
+        <p className="mt-1 text-sm text-slate-600">Các lỗi bạn đã lưu từ nhận xét của Claude Chat cho bài viết và bài nói. Lỗi lặp lại được cộng dồn số lần, xếp theo nhóm gặp nhiều nhất.</p>
       </div>
       {errors.length === 0 ? (
         <Card>
           <p className="text-sm text-slate-600">
-            Chưa có lỗi nào được ghi lại. Hãy nộp một bài viết và bấm “Nhận xét bằng AI” trong <Link href="/lessons" className="text-sky-700 underline">bài học hôm nay</Link>.
+            Chưa có lỗi nào được ghi lại. Hãy nộp một bài viết và dùng “Copy Exercise + Tutor Prompt” rồi “Save Claude Feedback” trong <Link href="/lessons" className="text-sky-700 underline">bài học hôm nay</Link>.
           </p>
         </Card>
       ) : (

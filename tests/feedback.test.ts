@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { finalizeFeedback, type Feedback } from "@/lib/ai/feedback-schema";
+import { parseClaudeReply, extractJsonFromReply, tutorReviewSchema } from "@/lib/tutor/review";
+import { buildTutorPrompt } from "@/lib/tutor/prompt";
 import { mergeErrors } from "@/lib/database/error-merge";
 
 const text = "I am work as a marketer. She work in a bank. I like cooking because it relax me.";
 
-const raw = {
+const json = {
   overall_feedback: "Good job! Your ideas are clear.",
   strengths: ["Clear ideas"],
   errors: [
@@ -13,64 +14,86 @@ const raw = {
     { category: "vocabulary", original: "this phrase is not in the text", corrected: "x", explanation_vi: "bịa" },
     { category: "grammar", original: "I like cooking", corrected: "I like cooking", explanation_vi: "không đổi" },
     { category: "pronunciation", original: "it relax me", corrected: "it relaxes me", explanation_vi: "phát âm" },
+    { category: "spelling", original: "marketer", corrected: "marketer", explanation_vi: "loại lạ" },
   ],
-  acceptable_alternatives: [],
   corrected_version: "I work as a marketer. She works in a bank. I like cooking because it relaxes me.",
   natural_version: "I work in marketing.",
   practice_recommendation: "Practise he/she + verb-s.",
   next_exercise: "Write 3 sentences about a friend's job.",
 };
+const reply = `Great work! Here are your mistakes…\n\n\`\`\`json\n${JSON.stringify(json, null, 2)}\n\`\`\``;
 
-describe("finalizeFeedback", () => {
-  it("keeps real errors and drops hallucinated, unchanged and pronunciation items", () => {
-    const f = finalizeFeedback(raw, text)!;
-    expect(f).not.toBeNull();
-    expect(f.errors.map((e) => e.original)).toEqual(["I am work as", "She work"]);
+describe("parseClaudeReply", () => {
+  it("pre-fills corrected version, feedback text and only real mistakes", () => {
+    const { review, foundJson, dropped } = parseClaudeReply(reply, text);
+    expect(foundJson).toBe(true);
+    expect(review.source).toBe("claude_chat_manual");
+    expect(review.mistakes.map((m) => m.original)).toEqual(["I am work as", "She work"]);
+    expect(dropped).toBe(4);
+    expect(review.correctedVersion).toContain("She works");
+    expect(review.tutorFeedback).toBe("Great work! Here are your mistakes…");
+    expect(review.tutorFeedback).not.toContain("```");
+    expect(review.nextExercise).toContain("friend");
+    expect(tutorReviewSchema.safeParse(review).success).toBe(true);
   });
-  it("rejects malformed output", () => {
-    expect(finalizeFeedback({ overall_feedback: "x" }, text)).toBeNull();
-    expect(finalizeFeedback(null, text)).toBeNull();
-    expect(finalizeFeedback({ ...raw, errors: [{ ...raw.errors[0], category: "spelling" }] }, text)).toBeNull();
+  it("falls back to saving the whole reply as feedback when there is no JSON", () => {
+    const { review, foundJson } = parseClaudeReply("Nice! 'She work' → 'She works'.", text);
+    expect(foundJson).toBe(false);
+    expect(review.tutorFeedback).toContain("She works");
+    expect(review.mistakes).toEqual([]);
   });
-  it("trims overly long fields instead of failing", () => {
-    const f = finalizeFeedback({ ...raw, strengths: Array(10).fill("good"), overall_feedback: "a".repeat(5000) }, text)!;
-    expect(f.strengths).toHaveLength(6);
-    expect(f.overall_feedback.length).toBeLessThanOrEqual(2000);
+  it("uses the JSON summary when the reply is only a JSON block", () => {
+    const { review } = parseClaudeReply("```json\n" + JSON.stringify(json) + "\n```", text);
+    expect(review.tutorFeedback).toContain("Good job!");
+    expect(review.tutorFeedback).toContain("Clear ideas");
+  });
+  it("finds an unfenced JSON object", () => {
+    expect(extractJsonFromReply('Here:\n{"a": 1}')).toEqual({ a: 1 });
+    expect(extractJsonFromReply("no json")).toBeNull();
+  });
+});
+
+describe("tutorReviewSchema", () => {
+  it("rejects pronunciation mistakes and empty corrections", () => {
+    const base = { source: "claude_chat_manual", correctedVersion: "", tutorFeedback: "x", learningNotes: "", nextExercise: "" } as const;
+    expect(tutorReviewSchema.safeParse({ ...base, mistakes: [{ category: "pronunciation", original: "a", corrected: "b", explanation: "" }] }).success).toBe(false);
+    expect(tutorReviewSchema.safeParse({ ...base, mistakes: [{ category: "grammar", original: "a", corrected: " ", explanation: "" }] }).success).toBe(false);
+    expect(tutorReviewSchema.safeParse({ ...base, source: "api", mistakes: [] }).success).toBe(false);
   });
 });
 
 describe("mergeErrors", () => {
-  it("counts repeated mistakes and reopens mastered ones", () => {
-    const f = finalizeFeedback(raw, text) as Feedback;
+  it("counts repeated mistakes, reopens mastered ones and links the submission", () => {
+    const { review } = parseClaudeReply(reply, text);
     let n = 0;
     const id = () => `id${++n}`;
-    const first = mergeErrors([], f, 3, "writing", "2026-12-05T00:00:00Z", id);
+    const first = mergeErrors([], review.mistakes, review.nextExercise, 3, "writing", "sub1", "2026-12-05T00:00:00Z", id);
     expect(first.created).toHaveLength(2);
+    expect(first.created[0].submissionId).toBe("sub1");
     const existing = first.created.map((e) => (e.original === "She work" ? { ...e, mastery: "mastered" as const } : e));
-    const second = mergeErrors(existing, f, 4, "writing", "2026-12-06T00:00:00Z", id);
+    const second = mergeErrors(existing, review.mistakes, "", 4, "writing", "sub2", "2026-12-06T00:00:00Z", id);
     expect(second.created).toHaveLength(0);
     expect(second.updated.map((u) => u.occurrences)).toEqual([2, 2]);
     expect(second.updated.find((u) => u.original === "She work")!.mastery).toBe("improving");
   });
 });
 
-import { buildManualPrompt, extractJsonFromReply } from "@/lib/ai/manual-prompt";
-
-describe("manual (no API key) flow", () => {
-  const ctx = { day: 1, topic: "Introducing yourself", objective: "Introduce yourself", task: "Write 80 words about yourself." };
-  it("builds a self-contained prompt with the learner text and JSON instructions", () => {
-    const p = buildManualPrompt(ctx, { skill: "writing", text: "I am work in a bank.", minWords: 70, maxWords: 100 });
-    expect(p).toContain("<learner_text>\nI am work in a bank.\n</learner_text>");
-    expect(p).toContain('"explanation_vi"');
-    expect(p).toContain("Target length: 70–100 words. The learner wrote 6 words.");
-    const s = buildManualPrompt(ctx, { skill: "speaking", transcript: "hello", durationSeconds: 30 });
-    expect(s).toContain("Do NOT comment on pronunciation");
+describe("buildTutorPrompt", () => {
+  const ctx = { day: 1, topic: "Introducing yourself", objective: "Introduce yourself clearly", task: "Write 80 words about yourself." };
+  it("writing prompt has level, objective, exercise, answer and correction instructions", () => {
+    const p = buildTutorPrompt("A2", ctx, { skill: "writing", text, minWords: 80 });
+    expect(p).toContain("CEFR A2");
+    expect(p).toContain("Today's learning objective: Introduce yourself clearly");
+    expect(p).toContain("Write 80 words about yourself.");
+    expect(p).toContain(text);
+    expect(p).toContain("Explain each mistake in Vietnamese");
+    expect(p).toContain("```json");
   });
-  it("extracts JSON from a pasted reply", () => {
-    const reply = `Great work!\n\n**Mistakes**\n- ...\n\n\`\`\`json\n${JSON.stringify(raw)}\n\`\`\`\nGood luck!`;
-    const f = finalizeFeedback(extractJsonFromReply(reply), text);
-    expect(f?.errors.map((e) => e.original)).toEqual(["I am work as", "She work"]);
-    expect(extractJsonFromReply(`Here it is:\n${JSON.stringify(raw)}`)).toEqual(raw);
-    expect(extractJsonFromReply("no json here")).toBeNull();
+  it("speaking prompt says the transcript cannot be used to judge pronunciation", () => {
+    const p = buildTutorPrompt("B1", ctx, { skill: "speaking", transcript: "I am Thie", durationSeconds: 30 });
+    expect(p).toContain("CEFR B1");
+    expect(p).toContain("Do NOT comment on pronunciation");
+    expect(p).toContain("<my_transcript>\nI am Thie\n</my_transcript>");
+    expect(p).toContain("30 seconds");
   });
 });

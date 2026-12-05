@@ -7,11 +7,11 @@ import { useLearnerData } from "../LearnerDataProvider";
 import { ClientOnly } from "../ui/ClientOnly";
 import { useSubmissions } from "../lesson/useSubmissions";
 import type { Submission } from "@/lib/database/types";
-import type { Feedback } from "@/lib/ai/feedback-schema";
-import { FeedbackPanel } from "../ai/FeedbackPanel";
-import { GetFeedbackButton } from "../ai/GetFeedbackButton";
-import { ManualFeedback } from "../ai/ManualFeedback";
-import type { LessonContext } from "@/lib/ai/manual-prompt";
+import { CopyTutorPrompt } from "../tutor/CopyTutorPrompt";
+import { SaveClaudeFeedback } from "../tutor/SaveClaudeFeedback";
+import { TutorReviewPanel } from "../tutor/TutorReviewPanel";
+import { CompleteActivityButton } from "../lesson/CompleteActivityButton";
+import type { LessonContext } from "@/lib/tutor/prompt";
 import { getSpeechRecognition, pickAudioMimeType, type SpeechRecognitionLike } from "./speech-recognition";
 
 interface Props {
@@ -34,7 +34,7 @@ export function SpeakingRecorder(props: Props) {
 }
 
 function Recorder({ day, ctx, prepSeconds, targetSeconds }: Props) {
-  const { setItem, audioUrl } = useLearnerData();
+  const { audioUrl, store } = useLearnerData();
   const { items, add, patch, error: saveError, ready } = useSubmissions(day, "speaking");
   const [phase, setPhase] = useState<Phase>("idle");
   const [count, setCount] = useState(0); // prep countdown or recording seconds
@@ -173,10 +173,7 @@ function Recorder({ day, ctx, prepSeconds, targetSeconds }: Props) {
     setSaving(true);
     const s = await add({ audio: blob, transcript: transcript.trim() || null, originalContent: JSON.stringify({ durationSeconds: duration }) });
     setSaving(false);
-    if (s) {
-      setSaved(true);
-      void setItem(day, "speaking", true);
-    }
+    if (s) setSaved(true);
   };
 
   const words = countWords(transcript);
@@ -199,14 +196,14 @@ function Recorder({ day, ctx, prepSeconds, targetSeconds }: Props) {
           {SR && (
             <label className="flex items-center gap-1.5 text-xs text-slate-600">
               <input type="checkbox" checked={useStt} onChange={(e) => setUseStt(e.target.checked)} className="accent-violet-600" />
-              Tạo transcript tự động
+              Tạo transcript tự động (tùy chọn)
             </label>
           )}
         </div>
       )}
       {phase === "idle" && SR && useStt && (
         <p className="text-xs text-slate-500">
-          Transcript dùng tính năng nhận dạng giọng nói của trình duyệt. Trên Chrome, âm thanh được gửi tới máy chủ của Google để chuyển thành chữ.
+          Transcript dùng tính năng nhận dạng giọng nói có sẵn của trình duyệt (miễn phí). Trên Chrome, âm thanh được gửi tới máy chủ của Google để chuyển thành chữ. Nếu không muốn, hãy tắt và tự gõ transcript.
         </p>
       )}
       {phase === "idle" && !SR && <p className="text-xs text-slate-500">Trình duyệt này không có nhận dạng giọng nói. Bạn có thể tự gõ transcript sau khi ghi âm.</p>}
@@ -241,7 +238,8 @@ function Recorder({ day, ctx, prepSeconds, targetSeconds }: Props) {
 
       {phase === "recorded" && url && (
         <div className="space-y-2">
-          <audio controls src={url} className="w-full" />
+          <div className="text-xs font-medium text-slate-600">Listen to My Recording</div>
+          <audio controls src={url} className="w-full" aria-label="Listen to my recording" />
           <label className="block text-sm font-medium text-slate-700">
             Transcript {useStt && SR ? "(tự động, có thể sửa)" : "(tự gõ nếu muốn)"}
             <textarea
@@ -268,6 +266,8 @@ function Recorder({ day, ctx, prepSeconds, targetSeconds }: Props) {
         </div>
       )}
 
+      <CompleteActivityButton day={day} item="speaking" />
+
       {(error || saveError) && <p className="text-sm text-rose-600">{error ?? `Không lưu được: ${saveError}`}</p>}
 
       {items.length > 0 && (
@@ -278,7 +278,18 @@ function Recorder({ day, ctx, prepSeconds, targetSeconds }: Props) {
               .slice()
               .reverse()
               .map((s) => (
-                <SavedRecording key={s.id} day={day} ctx={ctx} sub={s} getUrl={audioUrl} onFeedback={(fb) => patch(s.id, { feedback: fb })} />
+                <SavedRecording
+                  key={s.id}
+                  day={day}
+                  ctx={ctx}
+                  sub={s}
+                  getUrl={audioUrl}
+                  onTranscript={async (t) => {
+                    await store?.setTranscript(s.id, t);
+                    patch(s.id, { transcript: t });
+                  }}
+                  onPatch={(p) => patch(s.id, p)}
+                />
               ))}
           </ul>
         </div>
@@ -287,7 +298,21 @@ function Recorder({ day, ctx, prepSeconds, targetSeconds }: Props) {
   );
 }
 
-function SavedRecording({ day, ctx, sub, getUrl, onFeedback }: { day: number; ctx: LessonContext; sub: Submission; getUrl: (p: string) => Promise<string | null>; onFeedback: (f: Feedback) => void }) {
+function SavedRecording({
+  day,
+  ctx,
+  sub,
+  getUrl,
+  onTranscript,
+  onPatch,
+}: {
+  day: number;
+  ctx: LessonContext;
+  sub: Submission;
+  getUrl: (p: string) => Promise<string | null>;
+  onTranscript: (t: string) => Promise<void>;
+  onPatch: (p: Partial<Submission>) => void;
+}) {
   const { createdAt, transcript, audioPath } = sub;
   let durationSeconds: number | undefined;
   try {
@@ -295,6 +320,8 @@ function SavedRecording({ day, ctx, sub, getUrl, onFeedback }: { day: number; ct
   } catch {}
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [tErr, setTErr] = useState<string | null>(null);
 
   const load = async () => {
     if (!audioPath) return;
@@ -314,23 +341,40 @@ function SavedRecording({ day, ctx, sub, getUrl, onFeedback }: { day: number; ct
         <span className="text-slate-600">{new Date(createdAt).toLocaleString("vi-VN")}</span>
         {audioPath && !src && !failed && (
           <button onClick={load} className="text-xs font-medium text-violet-700 underline">
-            Nghe lại
+            Listen to My Recording
           </button>
         )}
         {failed && <span className="text-xs text-rose-600">Không mở được file ghi âm</span>}
       </div>
       {src && <audio controls autoPlay src={src} className="mt-1 w-full" />}
-      {transcript && <p className="mt-1 text-slate-700">“{transcript}”</p>}
+      {transcript && !sub.review && <p className="mt-1 text-slate-700">“{transcript}”</p>}
       <div className="mt-2">
-        {sub.feedback ? (
-          <FeedbackPanel feedback={sub.feedback} />
+        {sub.review ? (
+          <TutorReviewPanel review={sub.review} original={transcript ?? ""} originalLabel="Transcript của bạn" reviewedAt={sub.reviewedAt} />
         ) : transcript ? (
           <div className="space-y-2">
-            <GetFeedbackButton submissionId={sub.id} request={{ skill: "speaking", day, transcript, durationSeconds }} onDone={onFeedback} />
-            <ManualFeedback ctx={ctx} submissionId={sub.id} input={{ skill: "speaking", transcript, durationSeconds }} onDone={onFeedback} />
+            <CopyTutorPrompt ctx={ctx} input={{ skill: "speaking", transcript, durationSeconds }} />
+            <SaveClaudeFeedback day={day} skill="speaking" submissionId={sub.id} learnerText={transcript} onSaved={(review, reviewedAt) => onPatch({ review, reviewedAt, status: "reviewed" })} />
+            <p className="text-xs text-slate-500">Claude chỉ đọc transcript, không nghe được giọng bạn, nên nhận xét không đánh giá phát âm.</p>
           </div>
         ) : (
-          <p className="text-xs text-slate-500">Cần transcript (tự động hoặc tự gõ) để AI nhận xét bài nói.</p>
+          <div className="space-y-1">
+            <label className="block text-xs text-slate-600">
+              Thêm transcript (tự gõ lại những gì bạn nói) để nhờ Claude Chat nhận xét:
+              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm" placeholder="What did you say?" />
+            </label>
+            <button
+              disabled={!draft.trim()}
+              onClick={() => {
+                setTErr(null);
+                onTranscript(draft.trim()).catch((e) => setTErr(e instanceof Error ? e.message : String(e)));
+              }}
+              className="rounded-lg border border-violet-300 bg-white px-3 py-1 text-xs font-medium text-violet-800 disabled:opacity-50"
+            >
+              Lưu transcript
+            </button>
+            {tErr && <p className="text-xs text-rose-600">{tErr}</p>}
+          </div>
         )}
       </div>
     </li>

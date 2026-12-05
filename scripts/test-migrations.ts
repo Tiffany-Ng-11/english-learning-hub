@@ -103,6 +103,31 @@ async function main() {
   }
   check("A cannot upload into B's recordings folder", foreignUpload);
 
+  // Manual Claude Chat review (0005): original stays, corrected version saved separately
+  const [{ id: wid }] = await one(`insert into submissions (user_id, lesson_id, skill, original_content) values ('${A}', 1, 'writing', 'I am work as a marketer.') returning id`);
+  const fails = async (sql: string) => {
+    try {
+      await db.exec(sql);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  check("new submission starts as 'submitted'", (await one(`select status from submissions where id = '${wid}'`))[0].status === "submitted");
+  check("original writing cannot be edited", await fails(`update submissions set original_content = 'changed' where id = '${wid}'`));
+  await db.exec(
+    `update submissions set status = 'reviewed', corrected_content = 'I work as a marketer.', tutor_feedback = 'Good start.', learning_notes = 'am + verb is wrong', feedback_source = 'claude_chat_manual', reviewed_at = now() where id = '${wid}'`,
+  );
+  const saved = (await one(`select original_content, corrected_content from submissions where id = '${wid}'`))[0];
+  check("original and corrected versions stored separately", saved.original_content === "I am work as a marketer." && saved.corrected_content === "I work as a marketer.");
+  check("only 'claude_chat_manual' feedback source allowed", await fails(`update submissions set feedback_source = 'api' where id = '${wid}'`));
+  const [{ id: sid }] = await one(`select id from submissions where skill = 'speaking' limit 1`);
+  await db.exec(`update submissions set transcript = 'I go to work by bus' where id = '${sid}'`);
+  check("transcript can be added to a saved recording", (await one(`select transcript from submissions where id = '${sid}'`))[0].transcript === "I go to work by bus");
+  check("recording path cannot be swapped", await fails(`update submissions set audio_path = '${A}/day-1/2.webm' where id = '${sid}'`));
+  await db.exec(`insert into error_records (user_id, skill, error_category, original_text, corrected_text, submission_id) values ('${A}', 'writing', 'grammar', 'I am work', 'I work', '${wid}')`);
+  check("mistake linked to its submission", (await one(`select count(*)::int n from error_records where submission_id = '${wid}'`))[0].n === 1);
+
   // Act as user B
   await db.exec(`select set_config('request.jwt.claim.sub', '${B}', false);`);
   check("B cannot see A's progress", (await one("select count(*)::int n from lesson_progress"))[0].n === 0);

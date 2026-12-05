@@ -1,5 +1,5 @@
 import type { ErrorMastery, ErrorRecord, LearnerProfile, LearnerStore, NewSubmission, ProgressRow, StudySession, Submission, VocabEntry, VocabMastery } from "./types";
-import type { Feedback } from "@/lib/ai/feedback-schema";
+import { tutorReviewSchema, type Mistake, type TutorReview } from "@/lib/tutor/review";
 import type { Skill } from "@/lib/curriculum/types";
 import { mergeErrors } from "./error-merge";
 import { getAudio, putAudio } from "./audio-db";
@@ -90,6 +90,7 @@ export class LocalStore implements LearnerStore {
       audioPath,
       score: n.score ?? null,
       createdAt: new Date().toISOString(),
+      status: "submitted",
     };
     const d = this.read();
     d.submissions = (d.submissions ?? []).concat(sub);
@@ -98,7 +99,7 @@ export class LocalStore implements LearnerStore {
   }
 
   async listSubmissions(day: number) {
-    return (this.read().submissions ?? []).filter((s) => s.day === day);
+    return (this.read().submissions ?? []).filter((s) => s.day === day).map((s) => ({ ...s, status: s.status ?? (s.review ? "reviewed" : "submitted") }));
   }
 
   async audioUrl(audioPath: string) {
@@ -106,23 +107,33 @@ export class LocalStore implements LearnerStore {
     return blob ? URL.createObjectURL(blob) : null;
   }
 
-  async saveFeedback(submissionId: string, feedback: Feedback) {
+  async setTranscript(submissionId: string, transcript: string) {
     const d = this.read();
-    d.submissions = (d.submissions ?? []).map((s) => (s.id === submissionId ? { ...s, feedback } : s));
+    d.submissions = (d.submissions ?? []).map((s) => (s.id === submissionId && s.status !== "reviewed" ? { ...s, transcript } : s));
     this.write(d);
   }
 
-  async recordErrors(day: number, skill: Skill, feedback: Feedback) {
+  async saveTutorReview(submissionId: string, review: TutorReview) {
+    const valid = tutorReviewSchema.parse(review);
+    const reviewedAt = new Date().toISOString();
+    const d = this.read();
+    // Only the review fields change; originalContent / transcript / audio stay as submitted.
+    d.submissions = (d.submissions ?? []).map((s) => (s.id === submissionId ? { ...s, review: valid, status: "reviewed" as const, reviewedAt } : s));
+    this.write(d);
+    return reviewedAt;
+  }
+
+  async recordErrors(day: number, skill: Skill, submissionId: string, mistakes: Mistake[], nextExercise: string) {
     const d = this.read();
     const existing = d.errors ?? [];
-    const { updated, created } = mergeErrors(existing, feedback, day, skill, new Date().toISOString(), () => crypto.randomUUID());
+    const { updated, created } = mergeErrors(existing, mistakes, nextExercise, day, skill, submissionId, new Date().toISOString(), () => crypto.randomUUID());
     const upd = new Map(updated.map((u) => [u.id, u]));
     d.errors = existing.map((e) => upd.get(e.id) ?? e).concat(created);
     this.write(d);
   }
 
   async listErrors() {
-    return this.read().errors ?? [];
+    return (this.read().errors ?? []).map((e) => ({ ...e, submissionId: e.submissionId ?? null }));
   }
 
   async setErrorMastery(id: string, mastery: ErrorMastery) {

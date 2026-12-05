@@ -5,6 +5,6 @@
 - The curriculum in `data/curriculum/days.ts` is the approved sequence. Never reorder or silently change it.
 - Never invent resource URLs or mark a resource "available"/set `lastCheckedAt` without actually checking it.
 - Original content only in `data/curriculum/details.ts` (no copied copyrighted text). Learner level starts at A2.
-- AI calls (Phase 4) must be server-side; never expose API keys via `NEXT_PUBLIC_*`.
+- No AI API integration (owner decision): do not add Anthropic/other AI API calls, keys or endpoints. Tutor feedback uses the manual copy-to-Claude-Chat workflow, and the UI must not claim the site talks to Claude.
 - After changing curriculum data run `npm run db:seed-sql`, then `npm test` and `npm run db:test`.
 - UI text is Vietnamese; lesson content is English with Vietnamese explanations.

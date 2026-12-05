@@ -5,10 +5,11 @@ import { countWords, lengthStatus } from "@/lib/validation/text";
 import { useLearnerData } from "../LearnerDataProvider";
 import { ClientOnly } from "../ui/ClientOnly";
 import { useSubmissions } from "./useSubmissions";
-import { FeedbackPanel } from "../ai/FeedbackPanel";
-import { GetFeedbackButton } from "../ai/GetFeedbackButton";
-import { ManualFeedback } from "../ai/ManualFeedback";
-import type { LessonContext } from "@/lib/ai/manual-prompt";
+import { CopyTutorPrompt } from "../tutor/CopyTutorPrompt";
+import { SaveClaudeFeedback } from "../tutor/SaveClaudeFeedback";
+import { TutorReviewPanel } from "../tutor/TutorReviewPanel";
+import { CompleteActivityButton } from "./CompleteActivityButton";
+import type { LessonContext } from "@/lib/tutor/prompt";
 
 interface Props {
   day: number;
@@ -28,12 +29,13 @@ export function WritingEditor(props: Props) {
 }
 
 function Editor({ day, ctx, minWords, maxWords }: Props) {
-  const { setItem } = useLearnerData();
+  useLearnerData();
   const { items, add, patch, error, ready } = useSubmissions(day, "writing");
   const textareaId = `writing-${day}`;
   const [text, setText] = useState(() => localStorage.getItem(draftKey(day)) ?? "");
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
+  const [draftSaved, setDraftSaved] = useState(false);
 
   // Autosave the draft in this browser.
   useEffect(() => {
@@ -61,8 +63,13 @@ function Editor({ day, ctx, minWords, maxWords }: Props) {
     if (s) {
       setJustSaved(true);
       localStorage.removeItem(draftKey(day));
-      void setItem(day, "writing", true);
     }
+  };
+
+  const saveDraft = () => {
+    if (text) localStorage.setItem(draftKey(day), text);
+    else localStorage.removeItem(draftKey(day));
+    setDraftSaved(true);
   };
 
   return (
@@ -72,6 +79,7 @@ function Editor({ day, ctx, minWords, maxWords }: Props) {
         onChange={(e) => {
           setText(e.target.value);
           setJustSaved(false);
+          setDraftSaved(false);
         }}
         rows={8}
         spellCheck={false}
@@ -84,21 +92,25 @@ function Editor({ day, ctx, minWords, maxWords }: Props) {
         <span className={status === "ok" ? "text-emerald-700" : status === "long" ? "text-amber-700" : "text-slate-600"}>
           <strong>{words}</strong> từ · {statusText}
         </span>
-        <span className="text-xs text-slate-400">Bản nháp tự lưu trên trình duyệt này</span>
+        <span className="text-xs text-slate-400">{draftSaved ? "Đã lưu nháp ✓" : "Bản nháp tự lưu trên trình duyệt này"}</span>
       </div>
       <div className="flex flex-wrap items-center gap-3">
+        <button onClick={saveDraft} disabled={words === 0} className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium disabled:opacity-50">
+          Save Draft
+        </button>
         <button
           onClick={submit}
           disabled={saving || words === 0 || !ready}
           className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
         >
-          {saving ? "Đang lưu…" : "Nộp bài"}
+          {saving ? "Đang lưu…" : "Nộp bài (lưu bản gốc)"}
         </button>
         {status === "short" && words > 0 && <span className="text-xs text-slate-500">Bạn vẫn có thể nộp, nhưng hãy cố viết đủ độ dài.</span>}
         {justSaved && <span className="text-sm text-emerald-700">Đã lưu bài nộp ✓</span>}
+        <CompleteActivityButton day={day} item="writing" />
       </div>
       {error && <p className="text-sm text-rose-600">Không lưu được: {error}</p>}
-      <p className="text-xs text-slate-500">Sau khi nộp, bạn có thể nhờ AI nhận xét. Bản gốc của bạn luôn được giữ nguyên.</p>
+      <p className="text-xs text-slate-500">Sau khi nộp: chép đề + prompt sang Claude Chat, nhận sửa lỗi, rồi quay lại lưu bản sửa và nhận xét. Bản gốc luôn được giữ nguyên.</p>
 
       {items.length > 0 && (
         <div>
@@ -111,13 +123,16 @@ function Editor({ day, ctx, minWords, maxWords }: Props) {
                 <li key={s.id}>
                   <details open={i === 0} className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-sm">
                     <summary className="cursor-pointer text-slate-700">
-                      {new Date(s.createdAt).toLocaleString("vi-VN")} · {countWords(s.originalContent ?? "")} từ{s.feedback ? " · đã có nhận xét" : ""}
+                      {new Date(s.createdAt).toLocaleString("vi-VN")} · {countWords(s.originalContent ?? "")} từ{s.status === "reviewed" ? " · đã lưu nhận xét" : ""}
                     </summary>
-                    <p className="mt-2 whitespace-pre-wrap">{s.originalContent}</p>
+                    {!s.review && <p className="mt-2 whitespace-pre-wrap">{s.originalContent}</p>}
                     <div className="mt-2 space-y-2">
-                      {s.feedback ? (
-                        <FeedbackPanel
-                          feedback={s.feedback}
+                      {s.review ? (
+                        <TutorReviewPanel
+                          review={s.review}
+                          original={s.originalContent ?? ""}
+                          originalLabel="Bản gốc của bạn"
+                          reviewedAt={s.reviewedAt}
                           onRewrite={() => {
                             setText(s.originalContent ?? "");
                             document.getElementById(textareaId)?.focus();
@@ -125,16 +140,13 @@ function Editor({ day, ctx, minWords, maxWords }: Props) {
                         />
                       ) : (
                         <>
-                          <GetFeedbackButton
+                          <CopyTutorPrompt ctx={ctx} input={{ skill: "writing", text: s.originalContent ?? "", minWords, maxWords }} />
+                          <SaveClaudeFeedback
+                            day={day}
+                            skill="writing"
                             submissionId={s.id}
-                            request={{ skill: "writing", day, text: s.originalContent ?? "", minWords, maxWords }}
-                            onDone={(fb) => patch(s.id, { feedback: fb })}
-                          />
-                          <ManualFeedback
-                            ctx={ctx}
-                            submissionId={s.id}
-                            input={{ skill: "writing", text: s.originalContent ?? "", minWords, maxWords }}
-                            onDone={(fb) => patch(s.id, { feedback: fb })}
+                            learnerText={s.originalContent ?? ""}
+                            onSaved={(review, reviewedAt) => patch(s.id, { review, reviewedAt, status: "reviewed" })}
                           />
                         </>
                       )}

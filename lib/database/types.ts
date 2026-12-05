@@ -1,5 +1,5 @@
 import type { ChecklistItem, Skill } from "@/lib/curriculum/types";
-import type { ErrorCategory, Feedback } from "@/lib/ai/feedback-schema";
+import type { ErrorCategory, Mistake, TutorReview } from "@/lib/tutor/review";
 
 export const CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"] as const;
 export type CefrLevel = (typeof CEFR_LEVELS)[number];
@@ -43,8 +43,14 @@ export interface Submission {
   /** 0–100 (listening/reading quiz score) */
   score: number | null;
   createdAt: string;
-  feedback?: Feedback | null;
+  /** submitted = original saved; reviewed = Claude Chat feedback saved */
+  status: SubmissionStatus;
+  /** Saved from Claude Chat by the learner. The original above is never changed. */
+  review?: TutorReview | null;
+  reviewedAt?: string | null;
 }
+
+export type SubmissionStatus = "submitted" | "reviewed";
 
 export type ErrorMastery = "open" | "improving" | "mastered";
 
@@ -59,6 +65,8 @@ export interface ErrorRecord {
   relatedExercise: string | null;
   mastery: ErrorMastery;
   day: number | null;
+  /** The submission this mistake was first found in */
+  submissionId: string | null;
   createdAt: string;
   lastSeenAt: string;
 }
@@ -100,9 +108,12 @@ export interface LearnerStore {
   listSubmissions(day: number): Promise<Submission[]>;
   /** A playable URL for a stored recording (caller revokes object URLs when done). */
   audioUrl(audioPath: string): Promise<string | null>;
-  saveFeedback(submissionId: string, feedback: Feedback): Promise<void>;
-  /** Adds AI-found errors; an identical mistake already on record increases its occurrence count. */
-  recordErrors(day: number, skill: Skill, feedback: Feedback): Promise<void>;
+  /** Adds a transcript to a saved recording (allowed until feedback is saved). */
+  setTranscript(submissionId: string, transcript: string): Promise<void>;
+  /** Saves the corrected version, tutor feedback and notes the learner copied back from Claude Chat. */
+  saveTutorReview(submissionId: string, review: TutorReview): Promise<string>;
+  /** Adds mistakes; an identical mistake already on record increases its occurrence count. */
+  recordErrors(day: number, skill: Skill, submissionId: string, mistakes: Mistake[], nextExercise: string): Promise<void>;
   listErrors(): Promise<ErrorRecord[]>;
   setErrorMastery(id: string, mastery: ErrorMastery): Promise<void>;
   listVocab(): Promise<VocabEntry[]>;
