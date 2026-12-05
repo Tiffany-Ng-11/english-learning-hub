@@ -8,7 +8,15 @@ import { LessonTimer } from "@/components/lesson/LessonTimer";
 import { QuestionList } from "@/components/lesson/QuestionList";
 import { ListeningPlayer } from "@/components/lesson/ListeningPlayer";
 import { ResourceLinks } from "@/components/lesson/ResourceLinks";
+import { WritingEditor } from "@/components/lesson/WritingEditor";
+import { SpeakingRecorder } from "@/components/recorder/SpeakingRecorder";
 import { WEEKDAY_PURPOSES } from "@/data/curriculum/weeks";
+
+/** Use a word target from the task text (e.g. "Write 80 words", "a 150-word story"), else 50. */
+function writingMinWords(task: string): number {
+  const m = task.match(/(\d+)[-\s]word/i);
+  return m ? Math.round(Number(m[1]) * 0.85) : 50;
+}
 
 export function generateStaticParams() {
   return Array.from({ length: TOTAL_DAYS }, (_, i) => ({ day: String(i + 1) }));
@@ -117,23 +125,22 @@ export default async function LessonPage(props: PageProps<"/lessons/[day]">) {
               <>
                 <h3 className="font-semibold">{d.listening.title}</h3>
                 <ListeningPlayer script={d.listening.script} />
-                <QuestionList questions={d.listening.questions} />
+                <QuestionList questions={d.listening.questions} day={lesson.day} skill="listening" />
               </>
             ),
           )}
 
           {section(
             "speaking",
-            d && (
+            <>
+              {d && (
               <>
                 {d.speaking.prompts.map((p) => (
                   <p key={p} className="rounded-xl bg-violet-50 p-3 text-sm text-violet-900">
                     🎙 {p}
                   </p>
                 ))}
-                <p className="text-xs text-slate-500">
-                  Chuẩn bị {Math.round(d.speaking.prepSeconds / 60) || 1} phút · nói khoảng {Math.round(d.speaking.targetSeconds / 60) || 1} phút. Hãy tự ghi âm bằng điện thoại (chức năng ghi âm trong app sẽ có ở Phase 3).
-                </p>
+
                 {d.speaking.usefulPhrases && (
                   <div>
                     <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Useful phrases</div>
@@ -147,7 +154,9 @@ export default async function LessonPage(props: PageProps<"/lessons/[day]">) {
                   </div>
                 )}
               </>
-            ),
+              )}
+              <SpeakingRecorder day={lesson.day} prepSeconds={d?.speaking.prepSeconds ?? 60} targetSeconds={d?.speaking.targetSeconds ?? 60} />
+            </>,
           )}
 
           {section(
@@ -156,27 +165,26 @@ export default async function LessonPage(props: PageProps<"/lessons/[day]">) {
               <>
                 <h3 className="font-semibold">{d.reading.title}</h3>
                 <div className="whitespace-pre-line rounded-xl bg-amber-50/60 p-4 text-[15px] leading-relaxed">{d.reading.text}</div>
-                <QuestionList questions={d.reading.questions} />
+                <QuestionList questions={d.reading.questions} day={lesson.day} skill="reading" />
               </>
             ),
           )}
 
           {section(
             "writing",
-            d && (
-              <>
-                <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">✍️ {d.writing.prompt}</p>
-                <p className="text-xs text-slate-500">
-                  Độ dài: {d.writing.minWords}
-                  {d.writing.maxWords ? `–${d.writing.maxWords}` : "+"} từ. (Trình soạn thảo và chấm bài bằng AI sẽ có ở Phase 3–4.)
-                </p>
-                <ul className="list-disc pl-5 text-sm text-slate-700">
-                  {d.writing.checklist.map((c) => (
-                    <li key={c}>{c}</li>
-                  ))}
-                </ul>
-              </>
-            ),
+            <>
+              {d && (
+                <>
+                  <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">✍️ {d.writing.prompt}</p>
+                  <ul className="list-disc pl-5 text-sm text-slate-700">
+                    {d.writing.checklist.map((c) => (
+                      <li key={c}>{c}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <WritingEditor day={lesson.day} minWords={d?.writing.minWords ?? writingMinWords(lesson.activities.writing.task)} maxWords={d?.writing.maxWords} />
+            </>,
           )}
 
           {d?.grammar && (

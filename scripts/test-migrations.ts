@@ -15,6 +15,16 @@ create or replace function auth.uid() returns uuid language sql stable as
 create role authenticated nologin;
 create role anon nologin;
 grant usage on schema public, auth to authenticated;
+
+-- Minimal stub of Supabase Storage
+create schema if not exists storage;
+create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets(id), name text, owner uuid);
+create or replace function storage.foldername(name text) returns text[] language sql immutable as
+  $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
+alter table storage.objects enable row level security;
+grant usage on schema storage to authenticated;
+grant select, insert, delete on storage.objects to authenticated;
 `;
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -75,9 +85,29 @@ async function main() {
   }
   check("invalid skill rejected", badSkill);
 
+  // Submissions + recordings storage (as A)
+  await db.exec(`insert into submissions (user_id, lesson_id, skill, audio_path) values ('${A}', 1, 'speaking', '${A}/day-1/1.webm');`);
+  await db.exec(`insert into storage.objects (bucket_id, name) values ('recordings', '${A}/day-1/1.webm');`);
+  let foreignPath = false;
+  try {
+    await db.exec(`insert into submissions (user_id, lesson_id, skill, audio_path) values ('${A}', 1, 'speaking', '${B}/day-1/1.webm');`);
+  } catch {
+    foreignPath = true;
+  }
+  check("submission cannot point at another user's audio", foreignPath);
+  let foreignUpload = false;
+  try {
+    await db.exec(`insert into storage.objects (bucket_id, name) values ('recordings', '${B}/day-1/x.webm');`);
+  } catch {
+    foreignUpload = true;
+  }
+  check("A cannot upload into B's recordings folder", foreignUpload);
+
   // Act as user B
   await db.exec(`select set_config('request.jwt.claim.sub', '${B}', false);`);
   check("B cannot see A's progress", (await one("select count(*)::int n from lesson_progress"))[0].n === 0);
+  check("B cannot see A's submissions", (await one("select count(*)::int n from submissions"))[0].n === 0);
+  check("B cannot see A's recordings", (await one("select count(*)::int n from storage.objects"))[0].n === 0);
 
   await db.exec("reset role;");
   await db.close();

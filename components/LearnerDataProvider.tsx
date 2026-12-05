@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, u
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import { LocalStore } from "@/lib/database/local-store";
 import { SupabaseStore } from "@/lib/database/supabase-store";
-import type { LearnerProfile, LearnerStore, ProgressRow, StudySession } from "@/lib/database/types";
+import type { LearnerProfile, LearnerStore, NewSubmission, ProgressRow, StudySession, Submission } from "@/lib/database/types";
 import type { ChecklistItem } from "@/lib/curriculum/types";
 import { dayForDate } from "@/lib/curriculum/build";
 import { localDate } from "@/lib/progress/stats";
@@ -25,6 +25,10 @@ interface LearnerData {
   setItem: (day: number, item: ChecklistItem, completed: boolean) => Promise<void>;
   logStudyTime: (day: number, seconds: number) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Throws on failure so the caller can show an inline error. */
+  saveSubmission: (s: NewSubmission) => Promise<Submission>;
+  listSubmissions: (day: number) => Promise<Submission[]>;
+  audioUrl: (path: string) => Promise<string | null>;
 }
 
 const Ctx = createContext<LearnerData | null>(null);
@@ -132,6 +136,16 @@ export function LearnerDataProvider({ children }: { children: React.ReactNode })
     window.location.href = "/login";
   }, []);
 
+  const saveSubmission = useCallback(
+    async (n: NewSubmission) => {
+      if (!store) throw new Error("Chưa sẵn sàng, hãy thử lại sau giây lát.");
+      return store.saveSubmission(n);
+    },
+    [store],
+  );
+  const listSubmissions = useCallback(async (day: number) => (store ? store.listSubmissions(day) : []), [store]);
+  const audioUrl = useCallback(async (path: string) => (store ? store.audioUrl(path) : null), [store]);
+
   const value = useMemo<LearnerData>(
     () => ({
       loading: loading || nowMs === null,
@@ -147,8 +161,11 @@ export function LearnerDataProvider({ children }: { children: React.ReactNode })
       setItem,
       logStudyTime,
       signOut,
+      saveSubmission,
+      listSubmissions,
+      audioUrl,
     }),
-    [loading, nowMs, error, store, email, profile, progress, sessions, today, currentDay, saveProfile, setItem, logStudyTime, signOut],
+    [saveSubmission, listSubmissions, audioUrl, loading, nowMs, error, store, email, profile, progress, sessions, today, currentDay, saveProfile, setItem, logStudyTime, signOut],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { CefrLevel, LearnerProfile, LearnerStore, ProgressRow, StudySession } from "./types";
+import type { CefrLevel, LearnerProfile, LearnerStore, NewSubmission, ProgressRow, StudySession, Submission } from "./types";
+
+export const RECORDINGS_BUCKET = "recordings";
 
 /** Account mode: data lives in Supabase, protected by row-level security (owner-only). */
 export class SupabaseStore implements LearnerStore {
@@ -99,5 +101,66 @@ export class SupabaseStore implements LearnerStore {
     const { error } = await this.sb.from("study_sessions").insert(row);
     if (error) throw error;
     return { day, startedAt: row.started_at, completedAt: row.completed_at, totalMinutes: row.total_minutes };
+  }
+
+  async saveSubmission(n: NewSubmission): Promise<Submission> {
+    let audioPath: string | null = null;
+    if (n.audio) {
+      const ext = n.audio.type.includes("mp4") ? "m4a" : n.audio.type.includes("ogg") ? "ogg" : "webm";
+      // First folder must be the user id: storage policies only allow access to your own folder.
+      audioPath = `${this.userId}/day-${n.day}/${Date.now()}.${ext}`;
+      const { error } = await this.sb.storage.from(RECORDINGS_BUCKET).upload(audioPath, n.audio, { contentType: n.audio.type || "audio/webm" });
+      if (error) throw error;
+    }
+    const { data, error } = await this.sb
+      .from("submissions")
+      .insert({
+        user_id: this.userId,
+        lesson_id: n.day,
+        skill: n.skill,
+        original_content: n.originalContent ?? null,
+        transcript: n.transcript ?? null,
+        audio_path: audioPath,
+        score: n.score ?? null,
+      })
+      .select("id, created_at")
+      .single();
+    if (error) throw error;
+    return {
+      id: data.id,
+      day: n.day,
+      skill: n.skill,
+      originalContent: n.originalContent ?? null,
+      transcript: n.transcript ?? null,
+      audioPath,
+      score: n.score ?? null,
+      createdAt: data.created_at,
+    };
+  }
+
+  async listSubmissions(day: number): Promise<Submission[]> {
+    const { data, error } = await this.sb
+      .from("submissions")
+      .select("id, lesson_id, skill, original_content, transcript, audio_path, score, created_at")
+      .eq("user_id", this.userId)
+      .eq("lesson_id", day)
+      .order("created_at", { ascending: true });
+    if (error) throw error;
+    return (data ?? []).map((r) => ({
+      id: r.id,
+      day: r.lesson_id,
+      skill: r.skill,
+      originalContent: r.original_content,
+      transcript: r.transcript,
+      audioPath: r.audio_path,
+      score: r.score === null ? null : Number(r.score),
+      createdAt: r.created_at,
+    }));
+  }
+
+  async audioUrl(audioPath: string) {
+    const { data, error } = await this.sb.storage.from(RECORDINGS_BUCKET).createSignedUrl(audioPath, 3600);
+    if (error) throw error;
+    return data.signedUrl;
   }
 }
