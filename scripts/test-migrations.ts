@@ -1,0 +1,89 @@
+/**
+ * Runs the migrations against an in-memory Postgres (PGlite) with a minimal stub of
+ * Supabase's auth schema, then checks constraints and row-level security.
+ *   npm run db:test
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+
+const AUTH_STUB = `
+create schema if not exists auth;
+create table auth.users (id uuid primary key, email text);
+create or replace function auth.uid() returns uuid language sql stable as
+  $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+create role authenticated nologin;
+create role anon nologin;
+grant usage on schema public, auth to authenticated;
+`;
+
+const A = "11111111-1111-1111-1111-111111111111";
+const B = "22222222-2222-2222-2222-222222222222";
+
+async function main() {
+  const db = new PGlite();
+  await db.exec(AUTH_STUB);
+  const dir = path.join(process.cwd(), "database/migrations");
+  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+    await db.exec(fs.readFileSync(path.join(dir, f), "utf8"));
+    console.log("applied", f);
+  }
+  await db.exec(`grant select, insert, update, delete on all tables in schema public to authenticated;`);
+
+  const one = async (sql: string) => (await db.query<Record<string, unknown>>(sql)).rows;
+  const check = (name: string, ok: boolean) => {
+    console.log(`${ok ? "✓" : "✗"} ${name}`);
+    if (!ok) process.exitCode = 1;
+  };
+
+  check("182 lessons seeded", (await one("select count(*)::int n from lessons"))[0].n === 182);
+  check("728 lesson activities seeded", (await one("select count(*)::int n from lesson_activities"))[0].n === 728);
+  check("26 weeks seeded", (await one("select count(*)::int n from curriculum_weeks"))[0].n === 26);
+
+  // Sign-up trigger
+  await db.exec(`insert into auth.users (id, email) values ('${A}', 'a@example.com'), ('${B}', 'b@example.com');`);
+  check("trigger created users + learner_profiles", (await one("select count(*)::int n from learner_profiles"))[0].n === 2);
+
+  // Act as user A
+  await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub', '${A}', false);`);
+  await db.exec(`insert into lesson_progress (user_id, lesson_id, skill, status) values ('${A}', 1, 'listening', 'completed');`);
+  check("A sees own profile only", (await one("select count(*)::int n from learner_profiles"))[0].n === 1);
+  check("A can read curriculum", (await one("select count(*)::int n from lessons"))[0].n === 182);
+
+  let blocked = false;
+  try {
+    await db.exec(`insert into lesson_progress (user_id, lesson_id, skill, status) values ('${B}', 1, 'listening', 'completed');`);
+  } catch {
+    blocked = true;
+  }
+  check("A cannot write B's progress", blocked);
+
+  let curriculumLocked = false;
+  try {
+    await db.exec(`update lessons set title = 'hacked' where id = 1;`);
+    curriculumLocked = (await one("select title from lessons where id = 1"))[0].title !== "hacked";
+  } catch {
+    curriculumLocked = true;
+  }
+  check("A cannot modify curriculum", curriculumLocked);
+
+  let badSkill = false;
+  try {
+    await db.exec(`insert into lesson_progress (user_id, lesson_id, skill) values ('${A}', 2, 'dancing');`);
+  } catch {
+    badSkill = true;
+  }
+  check("invalid skill rejected", badSkill);
+
+  // Act as user B
+  await db.exec(`select set_config('request.jwt.claim.sub', '${B}', false);`);
+  check("B cannot see A's progress", (await one("select count(*)::int n from lesson_progress"))[0].n === 0);
+
+  await db.exec("reset role;");
+  await db.close();
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

@@ -1,36 +1,46 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# English Learning Hub
 
-## Getting Started
+Ứng dụng học tiếng Anh cá nhân: lộ trình 6 tháng / 182 ngày, 45 phút mỗi ngày, 4 kỹ năng.
+This repo currently covers **Phase 1 (foundation)** and **Phase 2 (curriculum engine)** of the blueprint.
 
-First, run the development server:
+## What works now
+- Dashboard: today's day/week/month, topic, 5-item checklist, completion %, streak, total study time, review items (1-3-7-14-30 days), 7-day summary, "Start Today's Lesson".
+- Roadmap of all 182 days (fixed order from the blueprint), with per-day and per-month progress.
+- Daily lesson page: objective, situation, 4 skill activities, resource links with metadata, self-assessment criteria, review links, 45-minute timer (pause/resume, survives reloads), completion checklist.
+- Week 1 (days 1–7) has full original content: listening scripts (played with the browser's speech synthesis), reading passages, questions with answer keys, speaking prompts, writing tasks, vocabulary (with Vietnamese meanings) and grammar.
+- Days 8–182: blueprint tasks split into the 4 skills + library resources. Where the blueprint has no task for a skill, the app adds a clearly labelled "suggested" activity.
+- Learner profile (level, start date, daily minutes, goal, timezone).
+- Supabase Auth (email + password) and Postgres schema with row-level security.
+- **Trial mode**: without Supabase env vars the app still runs; data is stored in the browser only.
 
+## Run locally
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local   # optional – leave empty for trial mode
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Connect Supabase
+1. Create a Supabase project.
+2. In the SQL editor run `database/migrations/0001_schema.sql`, then `0002_seed_curriculum.sql`.
+3. Put the project URL and publishable (or anon) key in `.env.local`.
+4. Auth → URL configuration: add your site URL. For email confirmation, set the "Confirm signup" template link to
+   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email` (the default `?code=` flow also works).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Scripts
+| Command | What it does |
+|---|---|
+| `npm test` | Unit tests (curriculum integrity, stats, timer) |
+| `npm run db:test` | Applies migrations to in-memory Postgres and checks seeding + RLS |
+| `npm run db:seed-sql` | Regenerates `0002_seed_curriculum.sql` from `data/` |
+| `npm run check-links` | Checks resource URLs (prints results; you update the library by hand) |
+| `npm run lint` / `npm run typecheck` / `npm run build` | Quality checks |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Where things live
+- `data/curriculum/` – 182-day plan (`days.ts`), weeks/months, hand-written lesson details (`details.ts`).
+- `data/resources/library.ts` – resource library. URLs are **not yet verified** (`availabilityStatus: "unverified"`). Replace a link by editing this file.
+- `lib/curriculum/` – lesson builder, types, timer logic. `lib/progress/` – stats. `lib/database/` – storage (local + Supabase).
+- `database/migrations/` – SQL schema and generated seed.
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Next phases
+3. Four-skill activities (writing editor, speaking recorder, submission storage) · 4. Claude AI tutor (server-side only) · 5. Progress dashboard, assessments, spaced repetition · 6. Testing & Vercel deploy.
